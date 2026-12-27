@@ -910,7 +910,7 @@ try{ if(localStorage.getItem('fold')) setFold(true); }catch(e){}
 let LIST=[];
 // 語意查詢的結果。rank 是 sid -> 名次（1 起算），有值就代表現在走語意，
 // 清單要照名次排、而且只留它找到的那些。null 代表回到關鍵字模式。
-const SEM = {key:'', rank:null, ms:0, tag:'', busy:false, err:'', stale:null};
+const SEM = {key:'', rank:null, score:new Map(), ms:0, tag:'', busy:false, err:'', stale:null};
 
 async function semSearch(){
   const mode=$('#smode').value, q=$('#q').value.trim();
@@ -929,8 +929,9 @@ async function semSearch(){
     }else if(useWeb(mode)){
       // 沒有本機工作台：模型下載後在瀏覽器裡算
       const t0=performance.now();
-      const sids=await webSemantic(q, 50);
-      SEM.rank=new Map(sids.map((s,i)=>[s,i+1]));
+      const hits=await webSemantic(q, 50);
+      SEM.rank=new Map(hits.map((h,i)=>[h.sid,i+1]));
+      SEM.score=new Map(hits.map(h=>[h.sid,h.score]));
       SEM.ms=Math.round(performance.now()-t0); SEM.tag='e5-small'; SEM.key=key;
     }else{
       const u=`${API_BASE}api/search?mode=semantic`
@@ -938,6 +939,7 @@ async function semSearch(){
       const d=await (await fetch(u,{cache:'no-store'})).json();
       if(!d.ok) throw new Error(d.msg||'查詢失敗');
       SEM.rank=new Map(d.hits.map((h,i)=>[h.sid,i+1]));
+      SEM.score=new Map(d.hits.map(h=>[h.sid,h.score]));
       SEM.ms=d.ms; SEM.tag=d.tag; SEM.key=key;
       SEM.stale=d.stale||null;        // 本機向量比資料舊但在容許範圍內時，工作台會附上各幾筆
     }
@@ -946,6 +948,14 @@ async function semSearch(){
   }
   SEM.busy=false; semHint();
   return true;
+}
+
+// 語意查詢時，每一筆的名次與相似度（問題向量・FAQ 向量的內積，兩邊都已正規化，等於餘弦相似度）。
+// 是「意思多接近」，不是答對的機率；不相關的通常也有 0.7 幾，所以要連名次一起看。
+function semTag(sid){
+  const n=SEM.rank && SEM.rank.get(sid), s=SEM.score.get(sid);
+  if(!n || s==null || SEM.tag==='bm25') return '';
+  return `<span title="問題和這一則（標題＋機關＋答案）的向量相乘的結果，越高表示意思越接近。不是答對的機率。">第 ${n} 名　相似度 <b>${s.toFixed(4)}</b></span>`;
 }
 
 function semHint(){
@@ -1135,7 +1145,8 @@ async function webSemantic(q, k){
   const v=(await ext('query: '+q, {pooling:'mean', normalize:true})).data;   // Float32Array(384)
   const D=WEB.D, d=WEB.meta.dim, n=WEB.meta.sids.length, sc=new Float32Array(n);
   for(let i=0;i<n;i++){ let s=0; const o=i*d; for(let j=0;j<d;j++) s+=D[o+j]*v[j]; sc[i]=s; }
-  return [...sc.keys()].sort((a,b)=>sc[b]-sc[a]).slice(0,k).map(i=>WEB.meta.sids[i]);
+  return [...sc.keys()].sort((a,b)=>sc[b]-sc[a]).slice(0,k)
+    .map(i=>({sid:WEB.meta.sids[i], score:sc[i]}));
 }
 
 function filtered(){
@@ -1346,7 +1357,7 @@ function render(reset){
       <h3>${hl(r.title,ts)}</h3>
       <div class="meta2">
         <span>${esc(r.dept)}</span>
-        ${noTag(r.sid)}${dupBadge(r)}
+        ${semTag(r.sid)}${noTag(r.sid)}${dupBadge(r)}
         <span>發布 ${esc((r.published||'').slice(0,10)||'—')}</span>
         ${r.updated?`<span title="${esc(r.updated)}">更新 ${
           esc(r.updated.slice(0,10))}</span>`:''}
