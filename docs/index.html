@@ -149,9 +149,6 @@ button:disabled{opacity:.45;cursor:default;filter:none}
 ins.df-ins{background:#d6f5dd;text-decoration:none;color:#14562b}
 del.df-del{background:#fbd9d5;color:#8e2418}
 .acard .row button{padding:3px 11px;font-size:12.5px}
-/* 搜尋結果裡「字面符合」與「字詞相近」中間的分隔線 */
-.cut{margin:12px 2px 8px;padding-top:9px;border-top:1px dashed var(--line);
-     font-size:12px;color:var(--dim)}
 /* 查法：分段按鈕。選中的色塊會滑到新位置。 */
 .seg{position:relative;display:inline-flex;padding:3px;gap:0;flex:none;
      background:#eef0f3;border:1px solid var(--line);border-radius:999px}
@@ -388,7 +385,7 @@ tr.cmp-row td{background:#fafbfc;padding:10px 12px}
     <!-- 第一排只留搜尋框跟查法：語意查詢是整句話，輸入框要夠寬。
          年份、排序這些不常動的，移到第二排。 -->
     <div class="row" style="align-items:center;margin-bottom:6px">
-      <input id="q" type="search" placeholder="標題或內文的關鍵字，或直接打一整句話"
+      <input id="q" type="search" placeholder="關鍵字（可用空格組合多個），語意查詢可打整句話"
              style="flex:1;min-width:240px;max-width:620px">
       <!-- 找什麼：一顆按鈕循環切換。預設「標題內文」，按一下變「編號」（只找 7 位流水號），再按一下換回來。
            不再猜輸入的是不是編號。 -->
@@ -404,7 +401,7 @@ tr.cmp-row td{background:#fafbfc;padding:10px 12px}
                             font-size:12px;color:var(--dim)">
       <select id="year"><option value="">全部年份</option></select>
       <select id="sort">
-        <option value="rel">相關度優先（沒輸入時依發布日期）</option>
+        <option value="rel">標題符合的優先</option>
         <option value="date-">發布日期新→舊</option>
         <option value="date+">發布日期舊→新</option>
         <option value="hits">點閱數 多→少</option>
@@ -812,17 +809,6 @@ function init(){
   const depts=[...new Set(ALL.map(r=>r.dept).filter(Boolean))]
     .sort((a,b)=>a.localeCompare(b,'zh-Hant'));
   // 機關的選取改由左邊「局處分類」那一欄負責，#dept 只是存選到哪個局處
-  // 先把 BM25 索引建好（八千多筆約 1.5 秒）。不做的話，第一個按下 BM25
-  // 的人要等一秒半，之後才變成 1 毫秒。
-  // 不用 requestIdleCallback —— 實測它在某些瀏覽器環境永遠不會被呼叫
-  // （分頁明明是可見的，等 2.5 秒仍未觸發），索引就永遠不會先建好。
-  // 單純延遲 1.5 秒，讓初次繪製先完成。
-  setTimeout(() => {
-    // 失敗就記在主控台，不要默默吞掉 —— 吞掉的話索引永遠建不起來
-    // 而且完全查不出原因（這個坑已經踩過一次）。
-    try{ bmBuild(); }catch(e){ console.warn('BM25 預建索引失敗：', e); }
-  }, 1500);
-  // BM25 已經併進一般搜尋（關鍵字找不夠時自動補），不再另外放一顆按鈕。
   const years=[...new Set(ALL.map(r=>(r.published||'').slice(0,4)).filter(Boolean))]
     .sort().reverse();
   $('#year').innerHTML='<option value="">全部年份</option>'+
@@ -919,14 +905,7 @@ async function semSearch(){
   if(key===SEM.key) return false;                 // 同一題不重打
   SEM.busy=true; SEM.err=''; SEM.stale=null; semHint();
   try{
-    if(mode==='bm25'){
-      // 前端自己算。第一次要建索引（八千多筆，約 1~3 秒），之後每次零點幾毫秒。
-      if(!BM.idx){ SEM.err=''; semHint(); await new Promise(r=>setTimeout(r,0)); }
-      const t0=performance.now();
-      const sids=bmSearch(q, 50);
-      SEM.rank=new Map(sids.map((s,i)=>[s,i+1]));
-      SEM.ms=Math.round(performance.now()-t0); SEM.tag='bm25'; SEM.key=key;
-    }else if(useWeb(mode)){
+    if(useWeb(mode)){
       // 沒有本機工作台：模型下載後在瀏覽器裡算
       const t0=performance.now();
       const hits=await webSemantic(q, 50);
@@ -954,7 +933,7 @@ async function semSearch(){
 // 是「意思多接近」，不是答對的機率；不相關的通常也有 0.7 幾。清單已經照它由高到低排，不另外寫名次。
 function semTag(sid){
   const s=SEM.score.get(sid);
-  if(!SEM.rank || s==null || SEM.tag==='bm25') return '';
+  if(!SEM.rank || s==null) return '';
   return `<span title="問題和這一則（標題＋機關＋答案）的向量相乘的結果，越高表示意思越接近。不是答對的機率。">相似度 <b>${s.toFixed(4)}</b></span>`;
 }
 
@@ -971,82 +950,14 @@ function semHint(){
               : '載入語意模型中…（第一次要幾秒）')
           : '語意查詢中…（第一次要載入模型，可能要等幾秒）')
     : SEM.err ? `<span style="color:#c02626">語意查詢失敗：${esc(SEM.err)}</span>`
-    : SEM.rank ? `${$('#smode').value==='bm25' ? 'BM25'
-                      : '語意查詢 <b>'+esc(SEM.tag)+'</b>'}　${SEM.ms} ms　`
+    : SEM.rank ? `語意查詢 <b>${esc(SEM.tag)}</b>　${SEM.ms} ms　`
                  + `依相關度排序前 ${SEM.rank.size} 筆（只找 FAQ，不生成答案）`
                  + (SEM.stale && SEM.stale.exact===false
                      ? `<br><span style="color:#a8541c">⚠ 向量比資料舊：${SEM.stale.changed} 筆內容改過（用舊向量）、`
                        + `${SEM.stale.added} 筆新增（語意查不到），共 ${(SEM.stale.fraction*100).toFixed(1)}%。`
                        + `重跑「建立向量.py」只會更新這幾筆。</span>`
                      : '')
-    : ($('#smode').value==='bm25'
-         ? '輸入關鍵字或一句話都可以，例如「垃圾車 時間」'
-         : '輸入一句話，例如「我家附近的狗一直叫怎麼辦」');
-}
-
-// ---- BM25（純前端，不需要任何模型，GitHub Pages 上也能用）-----------------
-// 跟 檢索.py 的 bm25() 是同一套演算法與同一組參數，數字才對得起來：
-// 中文切字元 bigram、idf = ln(1+(N-n+0.5)/(n+0.5))、k1=1.5、b=0.75。
-//
-// 索引是每次開頁用當下的 faq.json 現建的，所以爬蟲每天更新完，
-// 使用者重新整理就是新的索引 —— 不需要另外同步，也不會過期。
-const BM = {idx:null, building:false};
-
-function bmTokens(s){
-  s = (s||'').toLowerCase();
-  const out = s.match(/[a-z0-9]+/g) || [];
-  for(const run of (s.match(/[\u4e00-\u9fff]+/g) || [])){
-    if(run.length === 1){ out.push(run); continue; }
-    for(let i=0; i<run.length-1; i++) out.push(run.slice(i, i+2));
-  }
-  return out;
-}
-const bmText = r => `${r.title||''}。${r.dept||''}。${r.answer||''}`;
-
-function bmBuild(){
-  if(BM.idx) return BM.idx;
-  const t0 = performance.now();
-  const inv = new Map(), dl = new Float32Array(ALL.length);
-  for(let i=0; i<ALL.length; i++){
-    const tf = new Map();
-    const toks = bmTokens(bmText(ALL[i]));
-    for(const w of toks) tf.set(w, (tf.get(w)||0) + 1);
-    dl[i] = toks.length;
-    for(const [w, f] of tf){
-      let p = inv.get(w); if(!p){ p = []; inv.set(w, p); }
-      p.push(i, f);                       // 攤平成 [doc, tf, doc, tf, ...] 省記憶體
-    }
-  }
-  let sum = 0; for(let i=0; i<dl.length; i++) sum += dl[i];
-  const N = ALL.length, idf = new Map();
-  for(const [w, p] of inv) idf.set(w, Math.log(1 + (N - p.length/2 + 0.5)/(p.length/2 + 0.5)));
-  const pos = new Map(ALL.map((r,i)=>[r.sid, i]));    // sid -> 在 ALL 裡的位置
-  BM.idx = {inv, idf, dl, avgdl: sum/N, N, pos, ms: Math.round(performance.now()-t0)};
-  return BM.idx;
-}
-
-// 每一筆的 BM25 分數（Float32Array，位置同 ALL）。整合搜尋要拿它排字面符合的那批，
-// 所以不能像 bmSearch 一樣只留前 k 名。
-function bmScore(q){
-  const ix = bmBuild(), K1 = 1.5, B = 0.75;
-  const sc = new Float32Array(ix.N);
-  for(const w of new Set(bmTokens(q))){
-    const p = ix.inv.get(w); if(!p) continue;
-    const iw = ix.idf.get(w);
-    for(let j=0; j<p.length; j+=2){
-      const i = p[j], f = p[j+1];
-      sc[i] += iw * f * (K1+1) / (f + K1*(1 - B + B*ix.dl[i]/ix.avgdl));
-    }
-  }
-  return sc;
-}
-
-function bmSearch(q, k){
-  const ix = bmBuild(), sc = bmScore(q);
-  const out = [];
-  for(let i=0; i<ix.N; i++) if(sc[i] > 0) out.push([i, sc[i]]);
-  out.sort((a,b)=>b[1]-a[1]);
-  return out.slice(0, k).map(([i])=>ALL[i].sid);
+    : '輸入一句話，例如「我家附近的狗一直叫怎麼辦」';
 }
 
 // ---- 語意查詢：瀏覽器自己算（沒有本機工作台時走這條）--------------------------
@@ -1177,16 +1088,11 @@ function filtered(){
   // 語意模式下，名次就是結果 —— 再照日期排會把最相關的那筆沖到後面去。
   if(SEM.rank) return base.sort((a,b)=>SEM.rank.get(a.sid)-SEM.rank.get(b.sid));
 
-  // 一般搜尋 = 關鍵字 + BM25 合在一起：
-  //  1. 字面符合的（每個詞都出現）全部列出，不設上限，單一個字也行；
-  //  2. 不到 AUTO_FILL 筆，就用 BM25 補相近的（畫面上會有分隔線）；
-  //  3. 字面一筆都沒有，整份改依 BM25 相近度排序。
-  // 這樣「關鍵字找得到的」一筆都不會掉，BM25 只會多、不會少。
-  // 語意查詢還沒回來、或失敗時（SEM.rank 是空的），也走這條：先給一般搜尋的結果，不會是空白。
-  const auto = ts.length>0;
-  let sc=null, pos=null;
-  if(auto){ sc=bmScore($('#q').value.trim()); pos=bmBuild().pos; }
-  const score = r => sc[pos.get(r.sid)];
+  // 搜尋＝單純關鍵字：空白隔開的每個詞都要出現（標題、內文、機關），全部列出、不設上限。
+  // 不補「相近」的：要比意思請用語意查詢。
+  // 語意查詢還沒回來、或失敗時（SEM.rank 是空的），也走這條。
+  const list = ts.length ? base.filter(r=>hit(r, ts)) : base;
+  const inTitle = new Set(ts.length ? list.filter(r=>{ const t=norm(r.title); return ts.every(x=>t.includes(x)); }) : []);
   const byDate = (a,b)=>(b.published||'').localeCompare(a.published||'');
   const s=$('#sort').value;
   const cmp = s==='title' ? (a,b)=>a.title.localeCompare(b.title,'zh-Hant')
@@ -1194,28 +1100,10 @@ function filtered(){
     // 點閱數一樣（含沒有資料的）就比發布日期，新的在前，結果才穩定
     : s==='hits'  ? (a,b)=>((HITS[b.sid]||0)-(HITS[a.sid]||0)) || byDate(a,b)
     : s==='exp+'  ? (a,b)=>(a.expire||'9999').localeCompare(b.expire||'9999')
-    : s==='rel' && auto ? (a,b)=>(score(b)-score(a)) || byDate(a,b)   // 分數同（含單字查詢）比日期
+    : s==='rel'   ? (a,b)=>(inTitle.has(b)-inTitle.has(a)) || byDate(a,b)   // 標題就有關鍵字的在前
     : byDate;
-  if(!auto) return base.sort(cmp);
-
-  const exact = base.filter(r=>hit(r, ts)).sort(cmp);
-  const byScore = (a,b)=>score(b)-score(a);
-  let out = exact;
-  const info = {exact:exact.length, extra:0, fallback:false};
-  if(!exact.length){
-    out = base.filter(r=>score(r)>0).sort(byScore).slice(0, AUTO_FILL);
-    info.fallback = true;
-  }else if(exact.length < AUTO_FILL){
-    const have = new Set(exact.map(r=>r.sid));
-    const more = base.filter(r=>!have.has(r.sid) && score(r)>0)
-                     .sort(byScore).slice(0, AUTO_FILL-exact.length);
-    info.extra = more.length;
-    out = exact.concat(more);
-  }
-  out.info = info;                    // render() 靠它顯示「字面符合 N 筆，另補 M 筆相近」
-  return out;
+  return list.sort(cmp);
 }
-const AUTO_FILL = 50;
 // 關鍵字用空白分隔，每個詞都要出現（不限順序、不限位置）。
 // 因為常常不知道站上用的專有名詞 ——「生理 用品」要找得到「生理用品」，
 // 也要找得到標題寫「用品」而內文寫「生理」的那種。
@@ -1339,20 +1227,16 @@ function render(reset){
   const ts=FIELD==='no' ? [] : terms();             // 編號模式不標記字，數字會亂亮
   const idx=PEEK!=null ? [PEEK]
     : LIST.slice(0,shown).map((_,i)=>i);
-  const info=LIST.info;               // 只有一般搜尋有輸入文字時才有
   $('#count').textContent=PEEK!=null
     ? '🔒 已鎖定這題，點標題、按「收合」或 Esc 回到清單'
     : FIELD==='no' ? noCountText()
-    : (info ? (info.fallback
-          ? `沒有字面完全符合的，改依相近度排序，列出 ${nf(LIST.length)} 筆`
-          : `字面符合 ${nf(info.exact)} 筆`+(info.extra?`，另補 ${nf(info.extra)} 筆相近的`:''))
+    : (!LIST.length && ts.length && $('#smode').value==='kw'
+        ? '沒有符合的。可以減少關鍵字、用空格分開，或改用「語意・快」查整句話'
         : `符合 ${nf(LIST.length)} 筆`)
       +(LIST.length>shown?`，顯示前 ${nf(shown)} 筆`:'')
       +(FIELD==='kw' ? noLookalike(terms()) : '');
   $('#list').innerHTML=idx.map(i=>{const r=LIST[i], open=i===PEEK;
-    const cut=(PEEK==null && info && info.extra && i===info.exact)
-      ? '<div class="cut">以下字面沒有完全符合，但字詞相近</div>' : '';
-    return `${cut}
+    return `
     <div class="item${open?' open':''}" data-i="${i}">
       <h3>${hl(r.title,ts)}</h3>
       <div class="meta2">
@@ -1423,7 +1307,7 @@ $('#q').oninput=()=>{clearTimeout(timer);timer=setTimeout(async()=>{
 },180);};
 $('#smode').onchange=async()=>{
   SEM.key='';
-  // 回到關鍵字：上一次 BM25／語意留下的名次表一定要清掉。filtered() 只要看到
+  // 回到關鍵字：上一次語意查詢留下的名次表一定要清掉。filtered() 只要看到
   // SEM.rank 就照它列、不再比對關鍵字，沒清的話清單會一直停在上一個查法的結果。
   if($('#smode').value==='kw'){ SEM.rank=null; SEM.err=''; }
   semHint(); render(true);
@@ -1433,7 +1317,7 @@ $('#smode').onchange=async()=>{
 (function(){
   const sel=$('#smode'), box=$('#seg');
   const LABEL={
-    'kw':['搜尋','字面符合的全部列出；不夠再補字詞相近的。打關鍵字或整句話都可以'],
+    'kw':['搜尋','關鍵字查詢，標題、內文、機關都會找。可以用空格組合多個關鍵字，每個都要有才列出'],
     'e5-small':['語意·快','意思相近就找得到，速度快'],
     'e5-large':['語意·準','意思相近就找得到，準確度最高']};
   function mark(){
@@ -1448,7 +1332,7 @@ $('#smode').onchange=async()=>{
     // 固定順序：GitHub 上只有「語意·快」，本機才多出「語意·準」，
     // 一定會有的 快 排前面、準 接在最後，有沒有 準 前面的按鈕位置都不變。
     // （後端回傳是依檔名排，e5-large 會排在 e5-small 前面，所以這裡要自己排。）
-    const ORDER=['kw','bm25','e5-small','e5-large'];
+    const ORDER=['kw','e5-small','e5-large'];
     const rank=v=>{const i=ORDER.indexOf(v); return i<0 ? ORDER.length : i;};
     for(const o of [...sel.options].sort((x,y)=>rank(x.value)-rank(y.value))){
       const b=document.createElement('button'), L=LABEL[o.value];
@@ -1480,7 +1364,7 @@ function setField(f){
   const fb=$('#fbtn'); fb.textContent = f==='no' ? '編號' : '標題內文';
   fb.classList.toggle('on', f==='no'); fb.setAttribute('aria-pressed', String(f==='no'));
   $('#q').placeholder = f==='no' ? '輸入 7 位編號，例如 0008354（空白隔開可查好幾個）'
-                                : '標題或內文的關鍵字，或直接打一整句話';
+                                : '關鍵字（可用空格組合多個），語意查詢可打整句話';
   $('#seg').classList.toggle('off', f==='no');
   SEM.rank=null; SEM.key=''; SEM.err=''; SEM.stale=null; semHint();   // 上一次的語意名次表不能留著
   render(true);
