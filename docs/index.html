@@ -926,7 +926,7 @@ async function semSearch(){
       const sids=bmSearch(q, 50);
       SEM.rank=new Map(sids.map((s,i)=>[s,i+1]));
       SEM.ms=Math.round(performance.now()-t0); SEM.tag='bm25'; SEM.key=key;
-    }else if(mode==='e5-small' && !LOCAL_OK){
+    }else if(useWeb(mode)){
       // 沒有本機工作台：模型下載後在瀏覽器裡算
       const t0=performance.now();
       const sids=await webSemantic(q, 50);
@@ -953,7 +953,7 @@ function semHint(){
   if(FIELD==='no'){ el.hidden=false; el.innerHTML=NO_HINT+'。已下架的也找得到，年份、機關等篩選不套用。'; return; }
   if($('#smode').value==='kw'){ el.hidden=true; return; }
   el.hidden=false;
-  const web = $('#smode').value==='e5-small' && !LOCAL_OK;     // 瀏覽器自己算的那條
+  const web = useWeb($('#smode').value);                       // 瀏覽器自己算的那條
   el.innerHTML = SEM.busy
       ? (web && !WEB.ext
           ? (WEB.pct>0 && WEB.pct<100
@@ -1733,6 +1733,9 @@ $('#fcsv').onclick=e=>toExcel('待修正清單', FIX_COLS,
 // 目前篩出來的列送給本機工作台用 openpyxl 寫檔，再給一個下載連結。
 // 在 GitHub Pages 上沒有工作台，就退回 CSV（UTF-8 BOM，Excel 開不會亂碼）。
 let LOCAL_OK = false;      // local() 連上工作台後會設成 true
+const LOCAL_TAGS = new Set();   // 工作台提供的向量（e5-large…）；沒在裡面的語意查詢由瀏覽器自己算
+// 這個語意查法要不要走瀏覽器自己算：只有 e5-small，而且沒有工作台提供它
+const useWeb = tag => tag==='e5-small' && !(LOCAL_OK && LOCAL_TAGS.has(tag));
 // 匯出 Excel：本機工作台開著就讓它產生（格式最完整：凍結首列等）；
 // 沒有工作台（GitHub 網頁版、公司、手機）就在瀏覽器裡用 SheetJS 自己做 .xlsx ——
 // 以前這種情況只能退回 CSV。SheetJS 第一次按匯出才下載，平常不拖慢網頁。
@@ -2400,6 +2403,7 @@ async function local(){
   try{
     const v=await (await fetch(api('search'),{cache:'no-store'})).json();
     for(const m of (v.vectors||[])){
+      LOCAL_TAGS.add(m.tag);
       const o=document.createElement('option');
       o.value=m.tag;
       o.textContent=`語意・${m.tag}`;
@@ -2407,6 +2411,9 @@ async function local(){
       $('#smode').appendChild(o);
     }
   }catch(e){ /* 沒有向量就只有關鍵字可用 */ }
+  // 工作台只負責它有的向量（現在只有「語意・準」）。「語意・快」是瀏覽器自己算的，
+  // 工作台沒提供就由網頁補上，不要因為偵測到本機工作台，GitHub 頁面的「快」就不見了。
+  if(!LOCAL_TAGS.has('e5-small')) webSemInit();
   $('#panel').hidden=false; $('#toolcard').hidden=false;
   $('#xls').hidden=false;
   $('#xls').onclick=async()=>{
