@@ -950,12 +950,12 @@ async function semSearch(){
   return true;
 }
 
-// 語意查詢時，每一筆的名次與相似度（問題向量・FAQ 向量的內積，兩邊都已正規化，等於餘弦相似度）。
-// 是「意思多接近」，不是答對的機率；不相關的通常也有 0.7 幾，所以要連名次一起看。
+// 語意查詢時，每一筆的相似度（問題向量・FAQ 向量的內積，兩邊都已正規化，等於餘弦相似度）。
+// 是「意思多接近」，不是答對的機率；不相關的通常也有 0.7 幾。清單已經照它由高到低排，不另外寫名次。
 function semTag(sid){
-  const n=SEM.rank && SEM.rank.get(sid), s=SEM.score.get(sid);
-  if(!n || s==null || SEM.tag==='bm25') return '';
-  return `<span title="問題和這一則（標題＋機關＋答案）的向量相乘的結果，越高表示意思越接近。不是答對的機率。">第 ${n} 名　相似度 <b>${s.toFixed(4)}</b></span>`;
+  const s=SEM.score.get(sid);
+  if(!SEM.rank || s==null || SEM.tag==='bm25') return '';
+  return `<span title="問題和這一則（標題＋機關＋答案）的向量相乘的結果，越高表示意思越接近。不是答對的機率。">相似度 <b>${s.toFixed(4)}</b></span>`;
 }
 
 function semHint(){
