@@ -840,8 +840,12 @@ function overview(){
   const ds=live.map(r=>(r.published||'').slice(0,10)).filter(Boolean).sort();
   $('#ov').innerHTML=
     `官網 <b>${nf(site)||'—'}</b> 筆　已下載 <b>${nf(got)}</b> 筆 `+
+    // 官網清單 − 已下載：正數＝還有沒抓到的；負數＝資料比官網現在列的還多。
+    // 以前不管正負都寫「差 N 筆」，看起來像缺資料，其實常常是多的：「補齊」模式只會補新的、
+    // 不會偵測官網拿掉了哪些，那些要跑一次「全站」才會被標成下架。GitHub 每天跑全站，所以那邊是 0。
     (miss==null?'':miss===0?'<span class="ok">✓ 已收齊</span>'
-      :`<span class="bad">！差 ${nf(Math.abs(miss))} 筆</span>`)+
+      :miss>0?`<span class="bad" title="官網清單有、但還沒抓到的筆數">！缺 ${nf(miss)} 筆</span>`
+      :`<span class="bad" title="這份資料比官網現在列的還多。通常是只跑了「補齊」，它不會偵測官網拿掉了哪些；跑一次「全站」就會把它們標成下架。">！多出 ${nf(-miss)} 筆（官網已拿掉，尚未標下架）</span>`)+
     `　已下架保留 ${nf(ALL.length-live.length)} 筆`+
     `<i>|</i>資料庫 ${nf(ALL.length)} 筆，其中 ${nf(body)} 筆有內文`+
     (ds.length?`　發布時間 ${ds[0]} ~ ${ds[ds.length-1]}`:'')+
